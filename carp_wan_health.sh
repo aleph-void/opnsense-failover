@@ -20,7 +20,8 @@
 #
 # Exit status: 0 = healthy and not demoted, 1 = unhealthy or still demoted.
 #
-# Test without touching CARP:  DRYRUN=1 sh carp_wan_health.sh
+# Test without changing anything:  DRYRUN=1 sh carp_wan_health.sh
+# (no CARP change, no state-file writes, no syslog; prints what it would do)
 # Suspend (e.g. during maintenance):  touch /usr/local/etc/carp_wan_health.disable
 
 # ---- settings ---------------------------------------------------------------
@@ -39,7 +40,15 @@ TAG=carp_wan_health
 
 # ---- helpers ----------------------------------------------------------------
 
-log() { logger -p daemon.notice -t "$TAG" "$*"; [ -n "$DRYRUN" ] && echo "$*"; }
+log() {
+	if [ -n "$DRYRUN" ]; then echo "DRYRUN: would log: $*"
+	else logger -p daemon.notice -t "$TAG" "$*"; fi
+}
+
+# State-file writes are skipped in DRYRUN so a test run never moves the
+# fail/ok counters toward a real demotion or restore.
+put() { [ -n "$DRYRUN" ] || echo "$2" > "$STATE_DIR/$1"; }
+drop() { [ -n "$DRYRUN" ] && return 0; for f; do rm -f "$STATE_DIR/$f"; done; }
 
 read_num() { # file -> integer, 0 if missing or garbage
 	n=$(cat "$1" 2>/dev/null)
@@ -59,7 +68,7 @@ adjust_demotion() { # signed amount
 
 demote() {
 	adjust_demotion "$DEMOTE_BY"
-	[ -z "$DRYRUN" ] && echo "$DEMOTE_BY" > "$STATE_DIR/demoted"
+	put demoted "$DEMOTE_BY"
 	log "WAN unhealthy ($1): CARP demoted by $DEMOTE_BY, now $(sysctl -n net.inet.carp.demotion)"
 }
 
@@ -69,7 +78,7 @@ restore() {
 	# Never subtract more than is there (e.g. someone reset it by hand).
 	[ "$ours" -gt "$cur" ] && ours=$cur
 	[ "$ours" -gt 0 ] && adjust_demotion "-$ours"
-	[ -z "$DRYRUN" ] && rm -f "$STATE_DIR/demoted"
+	drop demoted
 	log "$1: CARP demotion of $ours removed, now $(sysctl -n net.inet.carp.demotion)"
 }
 
@@ -93,7 +102,7 @@ mkdir -p "$STATE_DIR"
 
 if [ -f "$DISABLE_FILE" ]; then
 	[ -f "$STATE_DIR/demoted" ] && restore "disabled by $DISABLE_FILE"
-	rm -f "$STATE_DIR/fails" "$STATE_DIR/oks"
+	drop fails oks
 	exit 0
 fi
 
@@ -102,23 +111,23 @@ check_icmp || reason="icmp"
 check_http || reason="${reason:+$reason+}http"
 
 if [ -z "$reason" ]; then
-	rm -f "$STATE_DIR/fails"
+	drop fails
 	[ -f "$STATE_DIR/demoted" ] || exit 0
 	oks=$(( $(read_num "$STATE_DIR/oks") + 1 ))
 	if [ "$oks" -ge "$OK_THRESHOLD" ]; then
-		rm -f "$STATE_DIR/oks"
+		drop oks
 		restore "WAN healthy for $oks runs"
 		[ -n "$DRYRUN" ] && exit 1
 		exit 0
 	fi
-	echo "$oks" > "$STATE_DIR/oks"
+	put oks "$oks"
 	echo "WAN healthy $oks/$OK_THRESHOLD, still demoted"
 	exit 1
 fi
 
-rm -f "$STATE_DIR/oks"
+drop oks
 fails=$(( $(read_num "$STATE_DIR/fails") + 1 ))
-echo "$fails" > "$STATE_DIR/fails"
+put fails "$fails"
 if [ ! -f "$STATE_DIR/demoted" ] && [ "$fails" -ge "$FAIL_THRESHOLD" ]; then
 	demote "$reason failed $fails runs"
 fi

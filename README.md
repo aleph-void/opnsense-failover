@@ -76,8 +76,9 @@ Do every step on **both** nodes.
    install -o root -g wheel -m 0755 carp_wan_health.sh /usr/local/sbin/carp_wan_health.sh
    ```
 
-2. Dry run it. It reports what it would do without touching CARP and should
-   exit 0 on a healthy node:
+2. Dry run it. It reports what it would do without touching CARP, the state
+   files or syslog, so it is safe to run at any time, and should exit 0 on a
+   healthy node:
 
    ```sh
    env DRYRUN=1 sh /usr/local/sbin/carp_wan_health.sh; echo "exit=$?"
@@ -185,9 +186,6 @@ Settings are at the top of `carp_wan_health.sh`:
   interface going down, are left alone.
 - **No alert email by default.** If no Monit alert recipient is configured,
   failovers show only in syslog and on the Monit status page.
-- **`DRYRUN` still updates the run counters.** A dry run does not touch CARP,
-  but it does advance the `fails`/`oks` files in the state directory, so it can
-  bring a real demotion or restore one poll closer.
 
 ## Testing a failover
 
